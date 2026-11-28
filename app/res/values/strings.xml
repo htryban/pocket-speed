@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Pocket Speed</string>
+    <string name="description">Speeds up Pokémon TCG Pocket\'s animations (1.25x to 4x) and, in solo CPU battles, shows your draw order and the CPU\'s hand. Tap the in-game pill to toggle speed, long-press for options.</string>
+</resources>
