@@ -32,7 +32,7 @@ public class Hook extends XposedModule {
     static final String RECEIVER_PERMISSION = "android.permission.DUMP";
 
     static final float DEFAULT_SPEED = 2f;
-    static final float MIN_SPEED = 1f, MAX_SPEED = 8f;
+    static final float MIN_SPEED = 1f, MAX_SPEED = 100f;
 
     private static volatile boolean nativeLoaded;
 

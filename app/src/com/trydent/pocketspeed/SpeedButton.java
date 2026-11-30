@@ -35,7 +35,7 @@ final class SpeedButton {
         void onRevealToggle();
     }
 
-    static final float[] SPEEDS = {1.25f, 1.5f, 2f, 2.5f, 3f, 4f};
+    static final float[] SPEEDS = {1.25f, 1.5f, 2f, 2.5f, 3f, 4f, 10f, 50f, 100f};
     static final int COLOR_ON = 0xEE1E88E5, COLOR_OFF = 0xAA000000, COLOR_CHIP = 0xEE202020, COLOR_PANEL = 0xCC101010;
     static final long CHOOSER_TIMEOUT_MS = 5000;
     static final int REVEAL_COLLAPSED_DRAWS = 5;
@@ -201,33 +201,56 @@ final class SpeedButton {
     private void showChooser() {
         hideChooser();
         if (!pillAdded) return;
-        LinearLayout row = new LinearLayout(activity);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setPadding(dp(4), dp(4), dp(4), dp(4));
-        row.setBackground(pillBackground(COLOR_CHIP));
+        java.util.List<TextView> chips = new java.util.ArrayList<>();
         for (float s : SPEEDS) {
             TextView chip = label(format(s));
-            chip.setPadding(dp(10), dp(6), dp(10), dp(6));
             if (enabled && Math.abs(s - speed) < 0.01f) chip.setBackground(pillBackground(COLOR_ON));
             chip.setOnClickListener(v -> {
                 hideChooser();
                 listener.onPick(s);
             });
-            row.addView(chip);
+            chips.add(chip);
         }
         TextView rev = label("Reveal");
-        rev.setPadding(dp(10), dp(6), dp(10), dp(6));
         if (revealOn) rev.setBackground(pillBackground(COLOR_ON));
         rev.setOnClickListener(v -> {
             hideChooser();
             listener.onRevealToggle();
         });
-        row.addView(rev);
+        chips.add(rev);
         TextView hide = label("Hide");
-        hide.setPadding(dp(10), dp(6), dp(10), dp(6));
         hide.setAlpha(0.7f);
         hide.setOnClickListener(v -> setShown(false));
-        row.addView(hide);
+        chips.add(hide);
+
+        // Chips flow into as many lines as the game window's width needs.
+        LinearLayout row = new LinearLayout(activity);
+        row.setOrientation(LinearLayout.VERTICAL);
+        row.setPadding(dp(4), dp(4), dp(4), dp(4));
+        row.setBackground(pillBackground(COLOR_CHIP));
+        int maxLine = Math.max(dp(100), decor.getWidth() - dp(8));
+        LinearLayout line = null;
+        int lineW = 0;
+        for (TextView chip : chips) {
+            chip.setPadding(dp(10), dp(6), dp(10), dp(6));
+            chip.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
+            int cw = chip.getMeasuredWidth();
+            if (line == null || lineW + cw > maxLine) {
+                line = new LinearLayout(activity);
+                line.setOrientation(LinearLayout.HORIZONTAL);
+                row.addView(line);
+                lineW = 0;
+            }
+            line.addView(chip);
+            lineW += cw;
+        }
+        if (row.getChildCount() > 1) {
+            // Rounded-rect instead of a full pill once it's more than one line tall.
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(COLOR_CHIP);
+            bg.setCornerRadius(dp(16));
+            row.setBackground(bg);
+        }
 
         // Beside the pill: to the right if it fits, else to the left; vertically centred on it.
         row.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
@@ -235,6 +258,10 @@ final class SpeedButton {
         int x = pillLp.x + pill.getWidth() + gap;
         if (x + w > decor.getWidth()) x = pillLp.x - gap - w;
         WindowManager.LayoutParams lp = panelParams();
+        // Exact size: a WRAP_CONTENT window is first measured at the 320dp dialog width, which
+        // squeezes wider rows instead of growing the window.
+        lp.width = w;
+        lp.height = h;
         lp.token = pillLp.token;
         lp.x = Math.max(0, Math.min(x, decor.getWidth() - w));
         lp.y = Math.max(0, Math.min(pillLp.y + (pill.getHeight() - h) / 2, decor.getHeight() - h));

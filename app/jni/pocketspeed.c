@@ -116,10 +116,13 @@ static float my_get_timeScale(void) {
     return k > 0.0f ? cur / k : cur;
 }
 
+static float g_last_dt, g_last_udt;  // last deltaTime/unscaledDeltaTime the game read (for dump)
+
+static float my_get_deltaTime(void) { apply_pending(); return g_last_dt = orig_get_deltaTime(); }
+static float my_get_unscaledDeltaTime(void) { apply_pending(); return g_last_udt = orig_get_unscaledDeltaTime(); }
+
 #define GETTER(type, name) \
     static type my_##name(void) { apply_pending(); return orig_##name(); }
-GETTER(float, get_deltaTime)
-GETTER(float, get_unscaledDeltaTime)
 GETTER(float, get_time)
 GETTER(float, get_unscaledTime)
 GETTER(float, get_smoothDeltaTime)
@@ -380,7 +383,7 @@ EXPORT jint JNI_OnLoad(JavaVM *vm, void *reserved) {
 
 EXPORT void JNICALL Java_com_trydent_pocketspeed_Native_setSpeed(JNIEnv *env, jclass cls, jfloat speed) {
     (void)env; (void)cls;
-    if (!(speed >= 0.1f && speed <= 10.0f)) speed = 1.0f;
+    if (!(speed >= 0.1f && speed <= 100.0f)) speed = 1.0f;
     g_speed = speed;
     __atomic_store_n(&g_dirty, 1, __ATOMIC_RELEASE);  // applied on Unity's next Time call
     LOGI("speed %.2fx", speed);
@@ -393,8 +396,9 @@ EXPORT jboolean JNICALL Java_com_trydent_pocketspeed_Native_isActive(JNIEnv *env
 
 EXPORT void JNICALL Java_com_trydent_pocketspeed_Native_dump(JNIEnv *env, jclass cls) {
     (void)env; (void)cls;
-    LOGI("patched=%d wrapped=%llu speed=%.2f game=%.3f applied=%.3f unity=%.3f sets=%llu applies=%llu pending=%d",
+    LOGI("patched=%d wrapped=%llu speed=%.2f game=%.3f applied=%.3f unity=%.3f sets=%llu applies=%llu pending=%d "
+         "dt=%.4f udt=%.4f",
          g_patched, (unsigned long long)g_wrapped, g_speed, g_game, g_applied,
          orig_get_timeScale ? orig_get_timeScale() : -1.0f, (unsigned long long)g_sets,
-         (unsigned long long)g_applies, g_dirty);
+         (unsigned long long)g_applies, g_dirty, g_last_dt, g_last_udt);
 }

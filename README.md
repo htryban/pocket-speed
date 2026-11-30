@@ -2,7 +2,7 @@
 
 LSPosed module for Pokémon TCG Pocket:
 
-- **Speed**: speeds up the game's animations (1.25× to 4×).
+- **Speed**: speeds up the game's animations (1.25× to 100×).
 - **Battle reveal**: in solo battles against the CPU, shows your deck's draw order and the CPU's
   hand.
 
@@ -23,6 +23,9 @@ Only scaled game time speeds up. Things the game times with unscaled or real tim
 server waits, the real clock, timers like the pack countdown, and anything driven by unscaled
 time. Sound plays at normal speed.
 
+At 50× and 100× one 60 Hz frame covers about 0.8 s and 1.7 s of game time, so most short
+animations finish within a frame or two: they are skipped, not just played faster.
+
 ### Battle reveal
 
 Solo battles run their game engine on the phone: `SoloBattleClient` → `LocalBattleClient` →
@@ -40,7 +43,7 @@ server, and ranked matches are deliberately left out, so the reveal never appear
 
 ## Use
 
-- An in-game pill: **tap** = speed on/off, **long-press** = pick 1.25×/1.5×/2×/2.5×/3×/4×, turn
+- An in-game pill: **tap** = speed on/off, **long-press** = pick 1.25×/1.5×/2×/2.5×/3×/4×/10×/50×/100×, turn
   the battle reveal on/off (**Reveal**), or hide the pill until the game restarts; **drag** = move it.
 - During solo battles the reveal panel sits under the pill: the CPU's hand, your next 5 draws
   (tap the panel for the whole deck), and the CPU's deck size. It updates live, including after
@@ -49,7 +52,7 @@ server, and ranked matches are deliberately left out, so the reveal never appear
   Android user/account has its own. Speed is off by default.
 - Root/shell control:
   `am broadcast --user N -a com.trydent.pocketspeed.SET -p jp.pokemon.pokemontcgp --ef speed 2`
-  (`--ez enabled false`, `--ez reveal false`, `--ez show true`, `--ez dump true` → logcat tag
+  (any speed from 1 to 100; `--ez enabled false`, `--ez reveal false`, `--ez show true`, `--ez dump true` → logcat tag
   `PocketSpeed`, `--ez il2cpp true` → writes a class listing to the game's `files/il2cpp-dump.cs`).
 
 Both features are against the game's terms of service. Use them at your own risk.
