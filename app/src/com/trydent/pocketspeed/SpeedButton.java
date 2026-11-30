@@ -21,8 +21,9 @@ import android.widget.TextView;
 
 /**
  * Small draggable pill over the game. Tap: speed on/off. Long-press: pick a speed, toggle the
- * battle reveal, or hide the pill until the game restarts. Drag: move it; the position is saved
- * per account. During solo battles a reveal panel sits under the pill (tap it to expand).
+ * battle reveal or dark mode, or hide the pill until the game restarts. Drag: move it; the
+ * position is saved per account. During solo battles a reveal panel sits under the pill (tap it
+ * to expand).
  *
  * The pill, the picker and the reveal panel are their own non-focusable sub-panel windows on top
  * of the game's window: views added inside Unity's window end up hidden under the game, and a
@@ -33,6 +34,7 @@ final class SpeedButton {
         void onToggle();
         void onPick(float speed);
         void onRevealToggle();
+        void onDarkToggle();
     }
 
     static final float[] SPEEDS = {1.25f, 1.5f, 2f, 2.5f, 3f, 4f, 10f, 50f, 100f};
@@ -53,7 +55,7 @@ final class SpeedButton {
         if (r - l != or - ol || b - t != ob - ot) v.post(this::restorePosition);
     };
 
-    private boolean enabled, revealOn;
+    private boolean enabled, revealOn, darkOn;
     private float speed;
     private TextView reveal;
     private WindowManager.LayoutParams revealLp;
@@ -83,10 +85,11 @@ final class SpeedButton {
         return a == activity;
     }
 
-    void update(boolean on, float s, boolean revealEnabled) {
+    void update(boolean on, float s, boolean revealEnabled, boolean darkEnabled) {
         enabled = on;
         speed = s;
         revealOn = revealEnabled;
+        darkOn = darkEnabled;
         pill.setText(on ? format(s) : "1×");
         pill.setBackground(pillBackground(on ? COLOR_ON : COLOR_OFF));
     }
@@ -218,6 +221,13 @@ final class SpeedButton {
             listener.onRevealToggle();
         });
         chips.add(rev);
+        TextView dark = label("Dark");
+        if (darkOn) dark.setBackground(pillBackground(COLOR_ON));
+        dark.setOnClickListener(v -> {
+            hideChooser();
+            listener.onDarkToggle();
+        });
+        chips.add(dark);
         TextView hide = label("Hide");
         hide.setAlpha(0.7f);
         hide.setOnClickListener(v -> setShown(false));

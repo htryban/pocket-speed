@@ -38,7 +38,7 @@ public class Hook extends XposedModule {
 
     private String processName;
     private SharedPreferences prefs;
-    private boolean enabled, reveal = true;
+    private boolean enabled, reveal = true, dark;
     private float speed = DEFAULT_SPEED;
     private final Handler main = new Handler(Looper.getMainLooper());
     private int lastFrames;
@@ -118,6 +118,7 @@ public class Hook extends XposedModule {
         enabled = prefs.getBoolean("enabled", false);
         speed = clamp(prefs.getFloat("speed", DEFAULT_SPEED));
         reveal = prefs.getBoolean("reveal", true);
+        dark = prefs.getBoolean("dark", false);
     }
 
     private static float clamp(float s) {
@@ -128,7 +129,14 @@ public class Hook extends XposedModule {
     private void applySpeed() {
         Native.setSpeed(enabled ? speed : 1f);
         Native.setReveal(reveal);
-        if (button != null) button.update(enabled, speed, reveal);
+        Native.setDark(dark);
+        if (button != null) button.update(enabled, speed, reveal, dark);
+    }
+
+    private void setDark(boolean on) {
+        dark = on;
+        prefs.edit().putBoolean("dark", on).apply();
+        applySpeed();
     }
 
     private void setReveal(boolean on) {
@@ -169,8 +177,9 @@ public class Hook extends XposedModule {
             @Override public void onToggle() { setState(!enabled, speed); }
             @Override public void onPick(float s) { setState(true, s); }
             @Override public void onRevealToggle() { setReveal(!reveal); }
+            @Override public void onDarkToggle() { setDark(!dark); }
         });
-        button.update(enabled, speed, reveal);
+        button.update(enabled, speed, reveal, dark);
         pollReveal.run();
 
         if (receiver == null) {
@@ -183,6 +192,9 @@ public class Hook extends XposedModule {
                     if (i.hasExtra("show") && button != null) button.setShown(i.getBooleanExtra("show", true));
                     if (i.hasExtra("reveal")) setReveal(i.getBooleanExtra("reveal", true));
                     if (i.getBooleanExtra("dump", false)) Native.dump();
+                    if (i.hasExtra("dark")) setDark(i.getBooleanExtra("dark", true));
+                    if (i.getBooleanExtra("uidump", false))
+                        Native.dumpUi(new File(ctx.getFilesDir(), "ui-dump.txt").getPath());
                     if (i.getBooleanExtra("il2cpp", false)) {
                         String out = new File(ctx.getFilesDir(), "il2cpp-dump.cs").getPath();
                         new Thread(() -> Native.dumpIl2cpp(out), "PocketSpeed-dump").start();

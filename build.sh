@@ -14,14 +14,14 @@ rm -rf "$OUT"; mkdir -p "$OUT/stubs" "$OUT/classes" "$OUT/dex" "$OUT/native/stub
 # aarch64-linux-gnu works when linked against stub libc/liblog (only for the DT_NEEDED entries).
 CFLAGS="--target=aarch64-linux-gnu -fPIC -O2 -Wall -Wextra -fno-stack-protector -fvisibility=hidden -mno-outline-atomics -funwind-tables"
 LDFLAGS="-shared -nostdlib -fuse-ld=lld -Wl,-z,max-page-size=16384 -Wl,-z,now -Wl,-z,relro -Wl,--hash-style=both"
-echo 'void mprotect(void) {} void getauxval(void) {} void vsnprintf(void) {} void open(void) {} void write(void) {} void close(void) {} void memcpy(void) {} void strcmp(void) {} void memset(void) {}' > "$OUT/native/stub/libc.c"
+echo 'void mprotect(void) {} void getauxval(void) {} void vsnprintf(void) {} void open(void) {} void write(void) {} void close(void) {} void memcpy(void) {} void strcmp(void) {} void memset(void) {} void gettid(void) {} void prctl(void) {}' > "$OUT/native/stub/libc.c"
 echo 'void dl_iterate_phdr(void) {} void dlsym(void) {}' > "$OUT/native/stub/libdl.c"
 echo 'void __android_log_print(void) {}' > "$OUT/native/stub/liblog.c"
 for l in libc libdl liblog; do
     clang --target=aarch64-linux-gnu -fPIC -w $LDFLAGS -Wl,-soname,$l.so -o "$OUT/native/stub/$l.so" "$OUT/native/stub/$l.c"
 done
 clang $CFLAGS -I"$JNI_INCLUDE" -I"$JNI_INCLUDE/linux" $LDFLAGS -Wl,-soname,libpocketspeed.so -Wl,--no-undefined \
-    -o "$OUT/apk/lib/arm64-v8a/libpocketspeed.so" app/jni/pocketspeed.c app/jni/il2cpp_api.c app/jni/dump.c app/jni/reveal.c \
+    -o "$OUT/apk/lib/arm64-v8a/libpocketspeed.so" app/jni/pocketspeed.c app/jni/il2cpp_api.c app/jni/dump.c app/jni/reveal.c app/jni/theme.c \
     "$OUT/native/stub/libc.so" "$OUT/native/stub/libdl.so" "$OUT/native/stub/liblog.so"
 llvm-strip --strip-unneeded "$OUT/apk/lib/arm64-v8a/libpocketspeed.so"
 

@@ -16,6 +16,12 @@ final class Native {
     /** Research: writes a listing of every il2cpp class to {@code path}. Call off the main thread. */
     static native void dumpIl2cpp(String path);
 
+    /** Dark mode on/off: darkens the game's light backgrounds and panels (applied on Unity's main thread). */
+    static native void setDark(boolean on);
+
+    /** Research: writes the UI color palettes and live UI graphics to {@code path} on Unity's next frame. */
+    static native void dumpUi(String path);
+
     /** Battle reveal on/off (solo battles against the CPU only). */
     static native void setReveal(boolean on);
 

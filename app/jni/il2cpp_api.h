@@ -47,6 +47,8 @@ typedef void Dom, Asm, Img, Cls, Fld, Mth, Typ, Thr, Obj;
     X(Mth *, il2cpp_object_get_virtual_method, (Obj *, Mth *)) \
     X(Obj *, il2cpp_runtime_invoke, (Mth *, void *, void **, Obj **)) \
     X(void, il2cpp_runtime_class_init, (Cls *)) \
+    X(Typ *, il2cpp_class_get_type, (Cls *)) \
+    X(Obj *, il2cpp_type_get_object, (Typ *)) \
     X(void, il2cpp_free, (void *))
 
 #define IL2CPP_DECLARE(ret, name, args) extern ret (*name) args;

@@ -5,6 +5,8 @@ LSPosed module for Pokémon TCG Pocket:
 - **Speed**: speeds up the game's animations (1.25× to 100×).
 - **Battle reveal**: in solo battles against the CPU, shows your deck's draw order and the CPU's
   hand.
+- **Dark mode**: darkens the game's white and light-gray backgrounds and panels and lightens its
+  gray text. Cards, packs and artwork keep their colors.
 
 ## How it works
 
@@ -41,21 +43,45 @@ The game checks its own code for patches; an inline hook crashes it a few second
 Only solo battles against the CPU are covered. Versus battles keep the opponent's cards on the
 server, and ranked matches are deliberately left out, so the reveal never appears in either.
 
+### Dark mode
+
+The game has no dark theme, so `app/jni/theme.c` recolors its UI (Unity UI) from Unity's main
+thread, once per frame:
+
+- **Palette.** Text and many panel tints come from the game's color palettes
+  (`MtUISystem.MtUI`'s palette handler, palettes such as `CommonColor`). Their grays and whites are
+  swapped for dark-theme colors (text light, panels dark), and every `MtUIColorPaletteSetter`
+  re-applies its color.
+- **Images.** Most of the light look is white or light-gray images drawn untinted. Each frame the
+  module walks UGUI's `GraphicRegistry` (every live Graphic, read straight from memory) and
+  multiplies light Images by a dark tint when they are plain rectangles or panel/background shapes
+  (by sprite or object name: `base`, `bg`, `neumorphism`, ...). Only light colors are touched and
+  the result is dark, so running it every frame is harmless and catches new screens and recolors.
+- **Text.** Dark gray Text/TextMeshPro outside the palette becomes light gray.
+- **Left alone.** Canvases that draw cards and packs into textures (`UIRenderStudio`), illustration
+  sprites (`*_image` atlases), and images with effect materials, apart from the holo shine laid
+  over panels.
+
+Turning it off puts the original colors back. The 3D battle field isn't UI and stays as it is;
+screens not checked yet may still show some light panels.
+
 ## Use
 
 - An in-game pill: **tap** = speed on/off, **long-press** = pick 1.25×/1.5×/2×/2.5×/3×/4×/10×/50×/100×, turn
-  the battle reveal on/off (**Reveal**), or hide the pill until the game restarts; **drag** = move it.
+  the battle reveal (**Reveal**) or dark mode (**Dark**) on/off, or hide the pill until the game restarts;
+  **drag** = move it.
 - During solo battles the reveal panel sits under the pill: the CPU's hand, your next 5 draws
   (tap the panel for the whole deck), and the CPU's deck size. It updates live, including after
   shuffles. On by default.
 - Settings live in the game's own data (`shared_prefs/com.trydent.pocketspeed.xml`), so each
-  Android user/account has its own. Speed is off by default.
+  Android user/account has its own. Speed and dark mode are off by default.
 - Root/shell control:
   `am broadcast --user N -a com.trydent.pocketspeed.SET -p jp.pokemon.pokemontcgp --ef speed 2`
-  (any speed from 1 to 100; `--ez enabled false`, `--ez reveal false`, `--ez show true`, `--ez dump true` → logcat tag
-  `PocketSpeed`, `--ez il2cpp true` → writes a class listing to the game's `files/il2cpp-dump.cs`).
+  (any speed from 1 to 100; `--ez enabled false`, `--ez reveal false`, `--ez dark true`, `--ez show true`,
+  `--ez dump true` → logcat tag `PocketSpeed`, `--ez il2cpp true` → writes a class listing to the game's
+  `files/il2cpp-dump.cs`, `--ez uidump true` → writes the UI palettes and live UI graphics to `files/ui-dump.txt`).
 
-Both features are against the game's terms of service. Use them at your own risk.
+All three features modify the game, which is against its terms of service. Use them at your own risk.
 
 ## Build
 

@@ -86,6 +86,8 @@ static void apply(void) {
 
 HIDDEN void reveal_init(void);
 static int g_reveal_init;
+HIDDEN extern int g_theme_active;
+HIDDEN void theme_tick(void);
 
 // Called from every wrapped Time getter (Unity's main thread, every frame).
 static inline void apply_pending(void) {
@@ -94,6 +96,7 @@ static inline void apply_pending(void) {
         reveal_init();  // il2cpp is up once managed code reads the time
     }
     if (__atomic_load_n(&g_dirty, __ATOMIC_RELAXED) && __atomic_exchange_n(&g_dirty, 0, __ATOMIC_ACQ_REL)) apply();
+    if (__builtin_expect(__atomic_load_n(&g_theme_active, __ATOMIC_RELAXED), 0)) theme_tick();  // dark mode
 }
 
 static void my_set_timeScale(float v) {
@@ -130,6 +133,13 @@ GETTER(float, get_realtimeSinceStartup)
 GETTER(int, get_frameCount)
 GETTER(double, get_timeAsDouble)
 GETTER(double, get_realtimeSinceStartupAsDouble)
+
+// Unity's frame number, for once-per-frame work (dark mode). Without the frameCount icall, a
+// coarse call counter stands in.
+HIDDEN int ps_frame(void) {
+    static unsigned calls;
+    return orig_get_frameCount ? orig_get_frameCount() : (int)(++calls >> 6);
+}
 
 struct icall { const char *name; void **orig; void *wrap; };
 #define ICALL(fn) { "UnityEngine.Time::" #fn, (void **)&orig_##fn, (void *)my_##fn }
