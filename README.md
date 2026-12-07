@@ -94,3 +94,20 @@ with Pokémon TCG Pocket in scope, then force-stop the game.
 commit or publish it: it's the game's code.
 
 Tested with TCG Pocket 1.8.1 (Unity 6000.0.82f1, IL2CPP, Vulkan) on LSPosed 2.2.1 (API 102).
+
+## License
+
+Copyright (C) 2026 Henry Tryban
+
+Pocket Speed is free software: you can redistribute it and/or modify it under the terms of the
+[GNU General Public License, version 3](LICENSE). Anyone who shares this module or a version of it
+must share its full source under the same license. Versions before this license change
+(commit `030a27a` and earlier) were released under the MIT License.
+
+`app/libxposed-api` is from [libxposed](https://github.com/libxposed/api), under Apache 2.0.
+
+### Name
+
+The license covers the code, not the Pocket Speed name. Use it only to refer to this module or in
+unmodified builds of it. If you publish a modified version, give it a different name and
+application ID so it isn't mistaken for this module.
