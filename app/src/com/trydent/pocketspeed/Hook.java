@@ -10,6 +10,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.util.Log;
+import android.view.MotionEvent;
 
 import java.io.File;
 import java.lang.reflect.Method;
@@ -38,7 +39,9 @@ public class Hook extends XposedModule {
 
     private String processName;
     private SharedPreferences prefs;
-    private boolean enabled, reveal = true, dark;
+    private boolean enabled, reveal = true, dark, touchSlow = true;
+    /** A finger is on the game (touch slowdown holds the game at 1x until it lifts). */
+    private boolean touching;
     private float speed = DEFAULT_SPEED;
     private final Handler main = new Handler(Looper.getMainLooper());
     private int lastFrames;
@@ -106,6 +109,14 @@ public class Hook extends XposedModule {
             }, 15000);
             return r;
         });
+        // Normal speed while a finger is down: the pack-rip swipe (and other drags) are judged in
+        // scaled game time, so at high speed they become nearly impossible to execute.
+        Method dispatchTouch = Activity.class.getDeclaredMethod("dispatchTouchEvent", MotionEvent.class);
+        hook(dispatchTouch).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
+            Object self = chain.getThisObject();
+            if (self != null && act.isInstance(self)) onGameTouch((MotionEvent) chain.getArg(0));
+            return chain.proceed();
+        });
         hook(onDestroy).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
             detach((Activity) chain.getThisObject());
             return chain.proceed();
@@ -119,6 +130,18 @@ public class Hook extends XposedModule {
         speed = clamp(prefs.getFloat("speed", DEFAULT_SPEED));
         reveal = prefs.getBoolean("reveal", true);
         dark = prefs.getBoolean("dark", false);
+        touchSlow = prefs.getBoolean("touchSlow", true);
+    }
+
+    private void onGameTouch(MotionEvent e) {
+        int a = e.getActionMasked();
+        boolean now;
+        if (a == MotionEvent.ACTION_DOWN) now = true;
+        else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) now = false;
+        else return;
+        if (now == touching) return;
+        touching = now;
+        if (enabled && touchSlow) Native.setSpeed(touching ? 1f : speed);
     }
 
     private static float clamp(float s) {
@@ -127,10 +150,16 @@ public class Hook extends XposedModule {
     }
 
     private void applySpeed() {
-        Native.setSpeed(enabled ? speed : 1f);
+        Native.setSpeed(enabled && !(touchSlow && touching) ? speed : 1f);
         Native.setReveal(reveal);
         Native.setDark(dark);
-        if (button != null) button.update(enabled, speed, reveal, dark);
+        if (button != null) button.update(enabled, speed, reveal, dark, touchSlow);
+    }
+
+    private void setTouchSlow(boolean on) {
+        touchSlow = on;
+        prefs.edit().putBoolean("touchSlow", on).apply();
+        applySpeed();
     }
 
     private void setDark(boolean on) {
@@ -178,8 +207,9 @@ public class Hook extends XposedModule {
             @Override public void onPick(float s) { setState(true, s); }
             @Override public void onRevealToggle() { setReveal(!reveal); }
             @Override public void onDarkToggle() { setDark(!dark); }
+            @Override public void onTouchSlowToggle() { setTouchSlow(!touchSlow); }
         });
-        button.update(enabled, speed, reveal, dark);
+        button.update(enabled, speed, reveal, dark, touchSlow);
         pollReveal.run();
 
         if (receiver == null) {
@@ -192,6 +222,7 @@ public class Hook extends XposedModule {
                     if (i.hasExtra("show") && button != null) button.setShown(i.getBooleanExtra("show", true));
                     if (i.hasExtra("reveal")) setReveal(i.getBooleanExtra("reveal", true));
                     if (i.getBooleanExtra("dump", false)) Native.dump();
+                    if (i.hasExtra("touchslow")) setTouchSlow(i.getBooleanExtra("touchslow", true));
                     if (i.hasExtra("dark")) setDark(i.getBooleanExtra("dark", true));
                     if (i.getBooleanExtra("uidump", false))
                         Native.dumpUi(new File(ctx.getFilesDir(), "ui-dump.txt").getPath());

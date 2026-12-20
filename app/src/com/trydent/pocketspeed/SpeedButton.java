@@ -35,6 +35,7 @@ final class SpeedButton {
         void onPick(float speed);
         void onRevealToggle();
         void onDarkToggle();
+        void onTouchSlowToggle();
     }
 
     static final float[] SPEEDS = {1.25f, 1.5f, 2f, 2.5f, 3f, 4f, 10f, 50f, 100f};
@@ -55,7 +56,7 @@ final class SpeedButton {
         if (r - l != or - ol || b - t != ob - ot) v.post(this::restorePosition);
     };
 
-    private boolean enabled, revealOn, darkOn;
+    private boolean enabled, revealOn, darkOn, touchSlowOn;
     private float speed;
     private TextView reveal;
     private WindowManager.LayoutParams revealLp;
@@ -85,7 +86,8 @@ final class SpeedButton {
         return a == activity;
     }
 
-    void update(boolean on, float s, boolean revealEnabled, boolean darkEnabled) {
+    void update(boolean on, float s, boolean revealEnabled, boolean darkEnabled, boolean touchSlow) {
+        touchSlowOn = touchSlow;
         enabled = on;
         speed = s;
         revealOn = revealEnabled;
@@ -228,6 +230,13 @@ final class SpeedButton {
             listener.onDarkToggle();
         });
         chips.add(dark);
+        TextView touch = label("1× on touch");
+        if (touchSlowOn) touch.setBackground(pillBackground(COLOR_ON));
+        touch.setOnClickListener(v -> {
+            hideChooser();
+            listener.onTouchSlowToggle();
+        });
+        chips.add(touch);
         TextView hide = label("Hide");
         hide.setAlpha(0.7f);
         hide.setOnClickListener(v -> setShown(false));

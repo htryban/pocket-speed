@@ -68,8 +68,11 @@ screens not checked yet may still show some light panels.
 ## Use
 
 - An in-game pill: **tap** = speed on/off, **long-press** = pick 1.25×/1.5×/2×/2.5×/3×/4×/10×/50×/100×, turn
-  the battle reveal (**Reveal**) or dark mode (**Dark**) on/off, or hide the pill until the game restarts;
+  the battle reveal (**Reveal**), dark mode (**Dark**) or **1× on touch** on/off, or hide the pill until the game restarts;
   **drag** = move it.
+- **1× on touch** (on by default): the game runs at normal speed while a finger is on the screen and
+  speeds up again when it lifts. The game judges swipes such as ripping open a pack in scaled game time,
+  so at high speeds they are nearly impossible to execute; this keeps them at stock speed.
 - During solo battles the reveal panel sits under the pill: the CPU's hand, your next 5 draws
   (tap the panel for the whole deck), and the CPU's deck size. It updates live, including after
   shuffles. On by default.
@@ -77,7 +80,7 @@ screens not checked yet may still show some light panels.
   Android user/account has its own. Speed and dark mode are off by default.
 - Root/shell control:
   `am broadcast --user N -a com.trydent.pocketspeed.SET -p jp.pokemon.pokemontcgp --ef speed 2`
-  (any speed from 1 to 100; `--ez enabled false`, `--ez reveal false`, `--ez dark true`, `--ez show true`,
+  (any speed from 1 to 100; `--ez enabled false`, `--ez reveal false`, `--ez dark true`, `--ez touchslow false`, `--ez show true`,
   `--ez dump true` → logcat tag `PocketSpeed`, `--ez il2cpp true` → writes a class listing to the game's
   `files/il2cpp-dump.cs`, `--ez uidump true` → writes the UI palettes and live UI graphics to `files/ui-dump.txt`).
 
