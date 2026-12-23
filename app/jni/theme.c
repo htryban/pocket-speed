@@ -499,6 +499,7 @@ static int sprite_kind(Obj *sp) {
             : contains(nm, "deck_header") ? S_TYPE
             : contains(nm, "diagonal") || contains(nm, "header_bg") ? S_ACCENT
             : contains(nm, "text_shadow") ? S_PAGE  // a soft page-colored patch behind a label
+            : contains(nm, "background_img") ? S_PAGE  // pale full-screen picture behind Wonder Pick's pick and result screens
             : contains(nm, "shadow") && !contains(nm, "inner_shadow") ? S_SHADOW
             : contains(nm, "cmn_base_round_r") ? S_ROUND  // S_PANEL, except on buttons
             : contains(nm, "stamina_challenge_br") || contains(nm, "_tab_") ? S_RAISED
@@ -873,6 +874,7 @@ static int darken_graphic(Obj *g) {
         else if (near_rgb(c, 0x262c37) && object_kind(g) == S_KNOB) set = KNOB;
         else if (round && near_rgb(c, 0x262c37) && object_kind(g) == S_BUTTON) set = BUTTON;
         else if (near_rgb(c, 0x2a313d) && object_kind(g) == S_TRACK) set = PILL;
+        else if (sk == S_PANEL && near_rgb(c, 0x899ab2)) set = PANEL_TINT;  // cover on boards already picked
         else if (sk == S_PANEL && (near_rgb(c, 0x93a1b6) || near_rgb(c, 0x76849a) || near_rgb(c, 0xaab6c7))) set = PILL;
         else return swapped;
         float d[4] = {set[0], set[1], set[2], c[3]};
@@ -1113,6 +1115,8 @@ static void dump_scene(void) {
         color_out(c);
         out(" | %s\n", path);
     }
+    Obj *done[200];
+    int nseen = 0;
     o = find_all(ren, 0, &n);
     out("\n# renderers: %zu\n", n);
     for (size_t i = 0; i < n && i < 1500; i++) {
@@ -1128,7 +1132,9 @@ static void dump_scene(void) {
             color_out(c);
         }
         out(" | %s\n", path);
-        if (m && (contains(name_of(m, nm, sizeof nm), "PackOpen") || contains(path, "BlackBack"))) dump_material(m);
+        int seen = !m;  // each material's properties once
+        for (int j = 0; j < nseen && !seen; j++) seen = done[j] == m;
+        if (!seen && nseen < 200) dump_material(done[nseen++] = m);
     }
 }
 
