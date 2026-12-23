@@ -90,6 +90,19 @@ static Mth *meth(Cls *k, const char *name, int argc) {
     return NULL;
 }
 
+// Overload whose parameter `idx` (or return value, idx = -1) has this type.
+static Mth *meth_sig(Cls *k, const char *name, uint32_t argc, int idx, const char *type) {
+    void *it = NULL;
+    for (Mth *m; k && (m = il2cpp_class_get_methods(k, &it));) {
+        if (!str_eq(il2cpp_method_get_name(m), name) || il2cpp_method_get_param_count(m) != argc) continue;
+        char *t = il2cpp_type_get_name(idx < 0 ? il2cpp_method_get_return_type(m) : il2cpp_method_get_param(m, (uint32_t)idx));
+        int ok = t && str_eq(t, type);
+        if (t) il2cpp_free(t);
+        if (ok) return m;
+    }
+    return NULL;
+}
+
 static int is_sub(Cls *c, Cls *k) {
     for (; c && k; c = il2cpp_class_get_parent(c))
         if (c == k) return 1;
@@ -114,6 +127,9 @@ static struct {
     int s_target, s_key, s_elem_no, s_elem_key;
     int reg_graphics, set_list, handler_dict;
     int p_key, p_desc, p_list, e_no, e_key, e_type, e_c1;
+    Cls *gradient;
+    Mth *get_comp;
+    int grad_c1, override;
     int dict_entries, dict_count, list_items, list_size;  // generic layouts, from the first instance seen
 } U;
 
@@ -161,6 +177,10 @@ static int resolve(void) {
     U.s_elem_no = il2cpp_field_offset(U.setter, "paletteElementNo");
     U.s_elem_key = il2cpp_field_offset(U.setter, "paletteElementKey");
     U.reg_graphics = il2cpp_field_offset(reg, "m_Graphics");
+    U.gradient = il2cpp_find_class("MtUISystem", "MtUIGradientEffect");
+    U.get_comp = meth_sig(comp, "GetComponent", 1, 0, "System.Type");
+    U.grad_c1 = U.gradient ? il2cpp_field_offset(U.gradient, "color1") : -1;
+    U.override = il2cpp_field_offset(U.image, "m_OverrideSprite");
     U.handler_dict = il2cpp_field_offset(handler, "mColorPaletteKeyDictionary");
     U.p_key = il2cpp_field_offset(pal, "PaletteKey");
     U.p_desc = il2cpp_field_offset(pal, "PaletteDescription");
@@ -255,6 +275,21 @@ static int light_neutral(const float *c) {
 static const float BG_TINT[3] = {0.110f, 0.125f, 0.155f};     // page backgrounds -> ~#1c2028
 static const float PANEL_TINT[3] = {0.150f, 0.172f, 0.212f};  // panels and buttons -> ~#262c36
 static const float RAISED_TINT[3] = {0.235f, 0.262f, 0.318f};  // selected tabs/highlights -> ~#3c4351
+static const float SHADOW_TINT[3] = {0.045f, 0.052f, 0.066f};  // drop shadows drawn as light sprites
+static const float ACCENT_TINT[3] = {0.420f, 0.430f, 0.470f};  // baked color gradients: dimmed, hue kept
+static const float TYPE_TINT[3] = {0.550f, 0.550f, 0.570f};    // energy type gradients on decks
+static const float KNOB[3] = {0.667f, 0.714f, 0.780f};         // switch knob -> ~#aab6c7
+static const float BUTTON[3] = {0.192f, 0.224f, 0.278f};       // buttons, a step above panels -> ~#313947
+static const float GLOW_TINT[3] = {0.200f, 0.210f, 0.235f};    // page backgrounds in a pack's own color
+static const float PILL[3] = {0.275f, 0.314f, 0.392f};         // small gray pills under white text -> #465064
+
+static int near_rgb(const float *c, uint32_t rgb) {
+    for (int i = 0; i < 3; i++) {
+        float d = c[i] - (float)((rgb >> (16 - 8 * i)) & 255) / 255.f;
+        if (d > 0.006f || d < -0.006f) return 0;
+    }
+    return 1;
+}
 
 static void set_rgb(float *c, uint32_t rgb) {
     c[0] = (float)((rgb >> 16) & 255) / 255.f;
@@ -443,7 +478,10 @@ static int g_nsprites, g_ncanvases;
 // Sprite kinds: panel/background shapes (white or light, meant to be tinted or shown as surfaces),
 // selected-tab highlights, illustrations (kept as drawn), or anything else (icons etc.: tinted only
 // if the object is named as a base or a selection).
-enum { S_OTHER, S_PANEL, S_RAISED, S_ART };
+// S_PAGE, S_SHADOW, S_ACCENT: page backgrounds, drop shadows, baked color gradients.
+// S_TYPE: deck headers in their energy type's gradient. S_KNOB, S_TRACK: parts of a switch.
+// S_FLIP and S_STICKER: icons that a tint can't fix; they get a recolored copy (see dark_sprite).
+enum { S_OTHER, S_PANEL, S_RAISED, S_ART, S_PAGE, S_SHADOW, S_ACCENT, S_FLIP, S_STICKER, S_PICT, S_TYPE, S_KNOB, S_TRACK, S_BUTTON, S_ROUND, S_SHINY };
 
 static int sprite_kind(Obj *sp) {
     int v;
@@ -454,9 +492,18 @@ static int sprite_kind(Obj *sp) {
         v = S_ART;  // illustrations ("home_img_battle_bg") live in "*_image" atlases
     } else {
         name_of(sp, nm, sizeof nm);
-        v = contains(nm, "_tab_") ? S_RAISED
+        v = contains(nm, "item_exp_") ? S_ART  // reward icons, on an object named "base_img"
+            : contains(nm, "footer") && contains(nm, "_on") ? S_FLIP
+            : contains(nm, "home_icn_") || contains(nm, "library_icn_") ? S_STICKER
+            : contains(nm, "cmn_pict_") ? S_PICT
+            : contains(nm, "deck_header") ? S_TYPE
+            : contains(nm, "diagonal") || contains(nm, "header_bg") ? S_ACCENT
+            : contains(nm, "text_shadow") ? S_PAGE  // a soft page-colored patch behind a label
+            : contains(nm, "shadow") && !contains(nm, "inner_shadow") ? S_SHADOW
+            : contains(nm, "cmn_base_round_r") ? S_ROUND  // S_PANEL, except on buttons
+            : contains(nm, "stamina_challenge_br") || contains(nm, "_tab_") ? S_RAISED
             : contains(nm, "base") || contains(nm, "_bg") || contains(nm, "bg_") || contains(nm, "neumorphism") ||
-                    contains(nm, "inner_shadow") || contains(nm, "dent_light")
+                    contains(nm, "inner_shadow") || contains(nm, "dent_light") || contains(nm, "img_input") || contains(nm, "num_btn")
                 ? S_PANEL
                 : S_OTHER;
     }
@@ -531,7 +578,20 @@ static int object_kind(Obj *g) {
     if (obj_cache_get(g_gonames, g, &v)) return v;
     char nm[96];
     name_of(g, nm, sizeof nm);  // a Component's name is its GameObject's
-    v = contains(nm, "select") ? S_RAISED : contains(nm, "base") || contains(nm, "bg") ? S_PANEL : S_OTHER;
+    v = !contains(nm, "dent") && (contains(nm, "white_img") || contains(nm, "white_bg") || contains(nm, "white_cover")) ? S_PAGE
+        : contains(nm, "shiny_img") || contains(nm, "color_bg_img") ? S_SHINY  // colored bands on the hub pages
+        : contains(nm, "gradient_img") ? S_ACCENT
+        : contains(nm, "select") ? S_RAISED : contains(nm, "base") || contains(nm, "bg") ? S_PANEL : S_OTHER;
+    if (contains(nm, "btn_base") || contains(nm, "btn_inner")) {  // the knob is named after its parent
+        if (contains(nm, "btn_base")) v = S_BUTTON;
+        Obj *t = inv(U.get_transform, g, NULL);
+        for (int up = 0; t && up < 2; up++) {
+            t = inv(U.get_parent, t, NULL);
+            if (t && str_eq(name_of(t, nm, sizeof nm), "toggle_elm")) v = S_KNOB;
+        }
+    } else if (str_eq(nm, "off_img")) {
+        v = S_TRACK;
+    }
     obj_cache_put(g_gonames, &g_ngonames, g, v);
     return v;
 }
@@ -540,14 +600,235 @@ static struct obj_ent g_materials[OBJ_SLOTS];
 static int g_nmaterials;
 
 // Effect materials that still draw the sprite times its color: the holo shine gradients laid
-// over panels. Others (badge fills, blurs, card render materials) are left alone.
+// over panels (1), and the effect that grays out a button or lets it pulse (2, only for the button's
+// base). Others (badge fills, blurs, card render materials) are left alone.
 static int material_tintable(Obj *mat) {
     int v;
     if (obj_cache_get(g_materials, mat, &v)) return v;
     char nm[96];
-    v = contains(name_of(mat, nm, sizeof nm), "HoloGraphic");
+    name_of(mat, nm, sizeof nm);
+    v = contains(nm, "HoloGraphic") ? 1 : contains(nm, "LtUI-ColorEffect") ? 2 : 0;
     obj_cache_put(g_materials, &g_nmaterials, mat, v);
     return v;
+}
+
+// ---- gradients ----
+
+static struct obj_ent g_grads[OBJ_SLOTS];
+static int g_ngrads;
+static void *g_grad_ptrs[OBJ_SLOTS];
+static int g_ngrad_ptrs = 1;  // 0 = no gradient
+
+// Color1 of the image's gradient effect (Color2.. follow, 16 bytes apart), or NULL.
+static const float *gradient_of(Obj *g) {
+    if (!U.get_comp || U.grad_c1 < 0) return NULL;
+    int v;
+    if (!obj_cache_get(g_grads, g, &v)) {
+        static Obj *type;
+        if (!type) il2cpp_gchandle_new(type = il2cpp_type_get_object(il2cpp_class_get_type(U.gradient)), 0);
+        void *p[1] = {type};
+        Obj *ef = inv(U.get_comp, g, p);
+        v = 0;
+        if (ef) {
+            if (g_ngrad_ptrs >= OBJ_SLOTS) {  // full: start over
+                memset(g_grads, 0, sizeof g_grads);
+                g_ngrads = 0;
+                g_ngrad_ptrs = 1;
+            }
+            g_grad_ptrs[v = g_ngrad_ptrs++] = ef;
+        }
+        obj_cache_put(g_grads, &g_ngrads, g, v);
+    }
+    return v ? (const float *)((char *)g_grad_ptrs[v] + U.grad_c1) : NULL;
+}
+
+// Gradient effects multiply the image's color. A gradient that is already dark (from the palette)
+// must not be tinted again: returns 0. A strong color of its own (the cyan "available" buttons)
+// is meant to stand out: returns 2, and only full-page backgrounds are dimmed.
+// Pale ones get a tint in their own hue, strengthened, since a neutral tint would leave them gray.
+static int gradient_tint(const float *gr, float *tint) {
+    float m[3], mx = 0, mn = 1, chroma = 0;
+    for (int k = 0; k < 3; k++) m[k] = (gr[k] + gr[4 + k]) / 2;
+    for (int e = 0; e < 2; e++) {
+        const float *c = gr + 4 * e;
+        chroma = maxf(chroma, maxf(c[0], maxf(c[1], c[2])) - minf(c[0], minf(c[1], c[2])));
+    }
+    mx = maxf(m[0], maxf(m[1], m[2]));
+    mn = minf(m[0], minf(m[1], m[2]));
+    if (mx < 0.3f) return 0;
+    if (mx - mn < 0.07f && chroma <= 0.42f) return 1;  // neutral: use the caller's tint
+    for (int k = 0; k < 3; k++) {
+        float q = m[k] / mx, q2 = q * q;
+        tint[k] = 0.36f * q2 * q2 + 0.03f;
+    }
+    return chroma > 0.42f ? 2 : 1;
+}
+
+// ---- recolored sprites ----
+
+// Icons with baked colors (dark glyphs, white sticker outlines) get a recolored copy, shown through
+// Image.overrideSprite so the game's own sprite reference stays intact.
+#define MAX_DARK_SPRITES 256
+static struct obj_ent g_swaps[OBJ_SLOTS], g_ours[OBJ_SLOTS];
+static int g_nswaps, g_nours;
+static Obj *g_dark_sprites[MAX_DARK_SPRITES];
+static int g_ndark_sprites = 1, g_sprite_budget;
+
+static struct {
+    int state;
+    Cls *tex2d;
+    Mth *tex_w, *tex_h, *wrap, *hide, *ctor, *read, *raw, *load, *apply;
+    Mth *rect, *trect, *toff, *pivot, *ppu, *border, *rot, *create, *set_override;
+    Mth *rt_get, *rt_release, *rt_active, *rt_set_active, *blit;
+} T;
+
+static int sprite_api(void) {
+    if (T.state) return T.state > 0;
+    T.state = -1;
+    Cls *obj = il2cpp_find_class("UnityEngine", "Object"), *tex = il2cpp_find_class("UnityEngine", "Texture");
+    Cls *spr = il2cpp_find_class("UnityEngine", "Sprite"), *rt = il2cpp_find_class("UnityEngine", "RenderTexture");
+    Cls *gfx = il2cpp_find_class("UnityEngine", "Graphics");
+    T.tex2d = il2cpp_find_class("UnityEngine", "Texture2D");
+    if (!obj || !tex || !spr || !rt || !gfx || !T.tex2d || U.override < 0) return 0;
+    Mth *const m[] = {
+        T.tex_w = meth(tex, "get_width", 0), T.tex_h = meth(tex, "get_height", 0), T.hide = meth(obj, "set_hideFlags", 1),
+        T.ctor = meth_sig(T.tex2d, ".ctor", 4, 2, "UnityEngine.TextureFormat"), T.read = meth(T.tex2d, "ReadPixels", 3),
+        T.raw = meth_sig(T.tex2d, "GetRawTextureData", 0, -1, "System.Byte[]"),
+        T.load = meth_sig(T.tex2d, "LoadRawTextureData", 1, 0, "System.Byte[]"), T.apply = meth(T.tex2d, "Apply", 2),
+        T.rect = meth(spr, "get_rect", 0), T.trect = meth(spr, "get_textureRect", 0),
+        T.toff = meth(spr, "get_textureRectOffset", 0), T.pivot = meth(spr, "get_pivot", 0),
+        T.ppu = meth(spr, "get_pixelsPerUnit", 0), T.border = meth(spr, "get_border", 0),
+        T.rot = meth(spr, "get_packingRotation", 0), T.create = meth(spr, "Create", 7),
+        T.set_override = meth(U.image, "set_overrideSprite", 1), T.rt_get = meth(rt, "GetTemporary", 5),
+        T.rt_release = meth(rt, "ReleaseTemporary", 1), T.rt_active = meth(rt, "get_active", 0),
+        T.rt_set_active = meth(rt, "set_active", 1), T.blit = meth(gfx, "Blit", 4),
+    };
+    for (size_t i = 0; i < sizeof m / sizeof *m; i++)
+        if (!m[i]) {
+            PS_LOGW("theme: sprite method %zu missing, icons keep their colors", i);
+            return 0;
+        }
+    T.wrap = meth(tex, "set_wrapMode", 1);
+    T.state = 1;
+    return 1;
+}
+
+static int unbox(Mth *m, Obj *o, void *out, size_t n) {
+    const char *r = inv(m, o, NULL);
+    if (r) for (size_t i = 0; i < n; i++) ((char *)out)[i] = r[0x10 + i];
+    return r != NULL;
+}
+
+static float ramp(float x, float a, float b) {
+    x = (x - a) / (b - a);
+    return x < 0 ? 0 : x > 1 ? 1 : x;
+}
+
+static void recolor(uint8_t *px, int n, int mode) {
+    static const float STICKER_BASE[3] = {0.215f, 0.245f, 0.305f}, GRAY_INK[3] = {0.735f, 0.780f, 0.850f};
+    for (int i = 0; i < n; i++, px += 4) {
+        if (!px[3]) continue;
+        float c[3] = {(float)px[0] / 255.f, (float)px[1] / 255.f, (float)px[2] / 255.f};
+        float mn = minf(c[0], minf(c[1], c[2])), mx = maxf(c[0], maxf(c[1], c[2]));
+        for (int k = 0; k < 3; k++) {
+            float v;
+            if (mode == S_FLIP) {  // dark glyph -> light, white cut-outs -> panel
+                float w = ramp(mx, 0.45f, 0.95f);
+                v = TEXT_LIGHT[k] * (1 - w) + PANEL_TINT[k] * w;
+            } else {  // take the white out of the pixel and put the dark base in its place
+                float w = ramp(mn, 0.55f, 0.92f), color = ramp(mx - mn, 0.12f, 0.24f);
+                float gray = GRAY_INK[k] + (STICKER_BASE[k] - GRAY_INK[k]) * ramp(mn, 0.66f, 0.92f);
+                v = (c[k] * (1 - w) + STICKER_BASE[k] * w) * color + gray * (1 - color);
+            }
+            px[k] = (uint8_t)(maxf(0, minf(1, v)) * 255.f + 0.5f);
+        }
+    }
+}
+
+static Obj *make_dark_sprite(Obj *sp, int mode) {
+    float r[4], tr[4], off[2], pivot[2], border[4], ppu;
+    int rot = 0, tw = 0, th = 0;
+    Obj *tex = inv(U.sprite_tex, sp, NULL);
+    if (!tex || !unbox(T.rect, sp, r, 16) || !unbox(T.trect, sp, tr, 16) || !unbox(T.toff, sp, off, 8) ||
+        !unbox(T.pivot, sp, pivot, 8) || !unbox(T.ppu, sp, &ppu, 4) || !unbox(T.border, sp, border, 16) ||
+        !unbox(T.rot, sp, &rot, 4) || !unbox(T.tex_w, tex, &tw, 4) || !unbox(T.tex_h, tex, &th, 4)) return NULL;
+    int w = (int)(r[2] + 0.5f), h = (int)(r[3] + 0.5f);          // full sprite
+    int iw = (int)(tr[2] + 0.5f), ih = (int)(tr[3] + 0.5f);      // trimmed part stored in the atlas
+    int ox = (int)(off[0] + 0.5f), oy = (int)(off[1] + 0.5f);
+    if (rot || iw < 1 || ih < 1 || w > 1024 || h > 1024 || tw < 1 || th < 1 || ox < 0 || oy < 0 || ox + iw > w || oy + ih > h) return NULL;
+
+    Obj *t2 = il2cpp_object_new(T.tex2d);
+    int fmt = 4 /* RGBA32 */, no = 0, yes = 1, zero = 0, clamp = 1, keep = 61 /* HideAndDontSave */;
+    void *pc[4] = {&w, &h, &fmt, &no};
+    if (!t2) return NULL;
+    void *handle = il2cpp_gchandle_new(t2, 0);  // kept for the life of the process
+    (void)handle;
+    inv(T.ctor, t2, pc);
+    if (!rd(t2, U.cached_ptr)) return NULL;
+    void *ph[1] = {&keep}, *pw[1] = {&clamp};
+    inv(T.hide, t2, ph);
+    if (T.wrap) inv(T.wrap, t2, pw);
+
+    // The atlas isn't CPU-readable: draw the sprite's part into a render texture and read that back.
+    void *pg[5] = {&iw, &ih, &zero, &zero, &zero};
+    Obj *rt = inv(T.rt_get, NULL, pg), *prev = inv(T.rt_active, NULL, NULL);
+    if (!rt) return NULL;
+    float scale[2] = {(float)iw / (float)tw, (float)ih / (float)th}, offset[2] = {tr[0] / (float)tw, tr[1] / (float)th};
+    void *pb[4] = {tex, rt, scale, offset}, *pa[1] = {rt}, *pp[1] = {prev};
+    inv(T.blit, NULL, pb);
+    char *raw = inv(T.raw, t2, NULL);
+    size_t len = (size_t)w * (size_t)h * 4;
+    if (raw && *(size_t *)(raw + 0x18) >= len) {  // start from transparent
+        memset(raw + 0x20, 0, len);
+        void *pl[1] = {raw};
+        inv(T.load, t2, pl);
+    }
+    inv(T.rt_set_active, NULL, pa);
+    float src[4] = {0, 0, (float)iw, (float)ih};
+    void *pr[3] = {src, &ox, &oy};
+    inv(T.read, t2, pr);
+    inv(T.rt_set_active, NULL, pp);
+    inv(T.rt_release, NULL, pa);
+    raw = inv(T.raw, t2, NULL);
+    if (!raw || *(size_t *)(raw + 0x18) < len) return NULL;
+    recolor((uint8_t *)raw + 0x20, w * h, mode);
+    void *pl[1] = {raw}, *py[2] = {&no, &yes};
+    inv(T.load, t2, pl);
+    inv(T.apply, t2, py);
+
+    float full[4] = {0, 0, (float)w, (float)h}, pv[2] = {pivot[0] / (float)w, pivot[1] / (float)h};
+    void *ps[7] = {t2, full, pv, &ppu, &zero, &zero, border};
+    Obj *ns = inv(T.create, NULL, ps);
+    if (!ns) return NULL;
+    il2cpp_gchandle_new(ns, 0);
+    inv(T.hide, ns, ph);
+    return ns;
+}
+
+static Obj *dark_sprite(Obj *sp, int mode) {
+    int v;
+    if (obj_cache_get(g_swaps, sp, &v)) return g_dark_sprites[v];
+    if (!sprite_api() || g_ndark_sprites >= MAX_DARK_SPRITES || g_sprite_budget <= 0) return NULL;
+    g_sprite_budget--;
+    Obj *ns = make_dark_sprite(sp, mode);
+    v = 0;
+    if (ns) {
+        g_dark_sprites[v = g_ndark_sprites++] = ns;
+        obj_cache_put(g_ours, &g_nours, ns, 1);
+    }
+    obj_cache_put(g_swaps, &g_nswaps, sp, v);
+    return ns;
+}
+
+// Shows the recolored copy of the image's sprite, or takes ours off again if it no longer applies.
+static int swap_sprite(Obj *g, int sk, Obj *sp) {
+    if (U.override < 0) return 0;
+    Obj *cur = rd(g, U.override), *want = sp && (sk == S_FLIP || sk == S_STICKER) ? dark_sprite(sp, sk) : NULL;
+    int v;
+    if (cur == want || (cur && !obj_cache_get(g_ours, cur, &v)) || !sprite_api()) return 0;
+    void *p[1] = {want};
+    inv(T.set_override, g, p);
+    return 1;
 }
 
 static int darken_graphic(Obj *g) {
@@ -562,21 +843,77 @@ static int darken_graphic(Obj *g) {
         return 1;
     }
     Obj *mat = rd(g, U.material);
-    if (mat && !material_tintable(mat)) return restore_graphic(g);  // e.g. a badge got its fill after we tinted it
-    if (!light_neutral(c)) return 0;
-    const float *tint;
-    if (kind == K_IMAGE) {
-        Obj *sp = rd(g, U.sprite);
-        int sk = sp ? sprite_kind(sp) : S_OTHER;
-        if (sk == S_OTHER && sp) sk = object_kind(g);
-        if (!sp) tint = BG_TINT;  // plain white rectangle: a page background
+    Obj *sp = kind == K_IMAGE ? rd(g, U.sprite) : NULL;
+    int sk = sp ? sprite_kind(sp) : S_OTHER;
+    int round = sk == S_ROUND;
+    if (round) sk = S_PANEL;
+    int swapped = kind == K_IMAGE ? swap_sprite(g, mat ? S_OTHER : sk, sp) : 0;
+    int mk = mat ? material_tintable(mat) : 1;
+    if (!mk || (mk == 2 && (kind != K_IMAGE || object_kind(g) != S_BUTTON))) return restore_graphic(g);  // e.g. a badge got its fill after we tinted it
+    const float *set = NULL, *tint = NULL;
+    if (kind == K_IMAGE && !light_neutral(c)) {
+        if (mat && object_kind(g) == S_ACCENT) {  // the game may assign the gradient after we tinted the panel
+            struct rec *r = rec_get(g);
+            const float *gr = r ? gradient_of(g) : NULL;
+            float h[3] = {-1, 0, 0}, diff = 0;
+            if (gr && c[0] == r->dark[0] && c[1] == r->dark[1] && c[2] == r->dark[2] && gradient_tint(gr, h) && h[0] >= 0) {
+                float o[4], d[4] = {0, 0, 0, c[3]};
+                for (int k = 0; k < 4; k++) o[k] = r->orig[k];
+                for (int k = 0; k < 3; k++) d[k] = o[k] * h[k], diff = maxf(diff, maxf(d[k] - c[k], c[k] - d[k]));
+                if (diff > 0.004f) {
+                    rec_put(g, o, d);
+                    set_color(g, kind, d);
+                }
+            }
+            return swapped;
+        }
+        // Palette colors land here already darkened; a few need another role than their palette entry.
+        if (sk == S_PICT && dark_neutral(c)) set = TEXT_LIGHT;
+        else if ((near_rgb(c, 0x262c37) || near_rgb(c, 0x20252e)) && object_kind(g) == S_PAGE) set = BG_TINT;
+        else if (near_rgb(c, 0x262c37) && object_kind(g) == S_KNOB) set = KNOB;
+        else if (round && near_rgb(c, 0x262c37) && object_kind(g) == S_BUTTON) set = BUTTON;
+        else if (near_rgb(c, 0x2a313d) && object_kind(g) == S_TRACK) set = PILL;
+        else if (sk == S_PANEL && (near_rgb(c, 0x93a1b6) || near_rgb(c, 0x76849a) || near_rgb(c, 0xaab6c7))) set = PILL;
+        else return swapped;
+        float d[4] = {set[0], set[1], set[2], c[3]};
+        rec_put(g, c, d);
+        set_color(g, kind, d);
+        return 1;
+    }
+    if (!light_neutral(c)) return swapped;
+    const float *gr = gradient_of(g);
+    float hue[3] = {-1, 0, 0};
+    if (sk == S_TYPE) tint = TYPE_TINT;
+    else if (gr) {
+        int t = gradient_tint(gr, hue);
+        if (!t) return swapped;
+        if (t == 2 && mat && object_kind(g) == S_ACCENT) {
+            // a panel's own shiny backdrop (the packs on the home page): dimmed in its hue
+        } else if (t == 2) {
+            hue[0] = -1;
+            if (kind != K_IMAGE || sp || object_kind(g) == S_SHINY) return swapped;
+            tint = GLOW_TINT;
+        }
+    }
+    if (tint) {
+        // decided above
+    } else if (kind == K_IMAGE) {
+        if (sk == S_OTHER) sk = object_kind(g);
+        if (sk == S_PANEL && sp && object_kind(g) == S_PAGE) sk = S_PAGE;
+        if (sk == S_BUTTON || sk == S_KNOB) sk = S_PANEL;  // named btn_base: a button's shape
+        else if (sk == S_TRACK || sk == S_SHINY) sk = S_OTHER;
+        if (!sp || sk == S_PAGE) tint = BG_TINT;  // plain white rectangle: a page background
         else if (sk == S_PANEL) tint = PANEL_TINT;
         else if (sk == S_RAISED) tint = RAISED_TINT;
-        else return 0;
+        else if (sk == S_SHADOW) tint = SHADOW_TINT;
+        else if (sk == S_ACCENT) tint = ACCENT_TINT;
+        else return swapped;
+        if (mat && mk == 1 && sp && sk == S_PANEL) tint = ACCENT_TINT;  // holo gradient laid over a panel
     } else {
         if (rd(g, U.raw_tex)) return restore_graphic(g);  // e.g. a blurred screen snapshot arrived after we tinted it
         tint = BG_TINT;
     }
+    if (hue[0] >= 0 && tint != SHADOW_TINT) tint = hue;
     float d[4] = {c[0] * tint[0], c[1] * tint[1], c[2] * tint[2], c[3]};
     rec_put(g, c, d);
     set_color(g, kind, d);
@@ -584,9 +921,10 @@ static int darken_graphic(Obj *g) {
 }
 
 static int restore_graphic(Obj *g) {
+    int kind = class_kind(il2cpp_object_get_class(g));
+    if (kind == K_IMAGE) swap_sprite(g, S_OTHER, NULL);
     struct rec *r = g_nrecs ? rec_get(g) : NULL;
     if (!r) return 0;
-    int kind = class_kind(il2cpp_object_get_class(g));
     float *c = color_of(g, kind);
     int same = c[0] == r->dark[0] && c[1] == r->dark[1] && c[2] == r->dark[2];
     if (same) {
@@ -696,7 +1034,7 @@ static void dump_palettes(void) {
 
 static void dump_graphics(void) {
     size_t ns, ng;
-    Obj **setters = find_all(U.setter, 0, &ns);
+    Obj **setters = find_all(U.setter, 1, &ns);
     static Obj *set_go[4096];
     size_t nsg = 0;
     out("\n# palette setters: %zu\n", ns);
@@ -708,7 +1046,9 @@ static void dump_graphics(void) {
         out("S %zu target=%d %s/%s#%d %s\n", i, rd32(setters[i], U.s_target), key, ekey, rd32(setters[i], U.s_elem_no), path);
         if (nsg < 4096) set_go[nsg++] = inv(U.get_go, setters[i], NULL);
     }
-    Obj **gs = find_all(U.graphic, 0, &ng);
+    Obj **gs = find_all(U.graphic, 1, &ng);
+    Cls *goc = il2cpp_find_class("UnityEngine", "GameObject");
+    Mth *active = goc ? meth(goc, "get_activeInHierarchy", 0) : NULL;
     out("\n# graphics: %zu\n", ng);
     for (size_t i = 0; i < ng; i++) {
         Obj *g = gs[i];
@@ -734,11 +1074,94 @@ static void dump_graphics(void) {
             out(" text=\"%s\"", extra);
         }
         if (rec_get(g)) out(" DARK");
+        const float *gr = gradient_of(g);
+        if (gr) {
+            out(" grad=%d,", rd32((const char *)gr - U.grad_c1, il2cpp_field_offset(U.gradient, "gradientStyle")));
+            for (int c = 0; c < 4; c++) color_out(gr + 4 * c);
+        }
         Obj *go = inv(U.get_go, g, NULL);
+        uint8_t on = 1;
+        if (active && go && unbox(active, go, &on, 1) && !on) out(" OFF");
         for (size_t j = 0; j < nsg; j++)
             if (set_go[j] == go) out(" PAL=S%zu", j);
         path_of(g, path, sizeof path);
         out(" | %s\n", path);
+    }
+}
+
+static void dump_material(Obj *m);
+
+// Everything outside UGUI that can paint a backdrop: camera clear colors, sprites and meshes.
+static void dump_scene(void) {
+    Cls *cam = il2cpp_find_class("UnityEngine", "Camera"), *ren = il2cpp_find_class("UnityEngine", "Renderer");
+    Cls *mat = il2cpp_find_class("UnityEngine", "Material"), *srk = il2cpp_find_class("UnityEngine", "SpriteRenderer");
+    if (!cam || !ren || !mat) return;
+    Mth *flags = meth(cam, "get_clearFlags", 0), *bg = meth(cam, "get_backgroundColor", 0);
+    Mth *shared = meth(ren, "get_sharedMaterial", 0), *shader = meth(mat, "get_shader", 0);
+    Mth *scol = srk ? meth(srk, "get_color", 0) : NULL, *ssp = srk ? meth(srk, "get_sprite", 0) : NULL;
+    size_t n;
+    char path[256], nm[96], sh[96];
+    Obj **o = find_all(cam, 0, &n);
+    out("\n# cameras: %zu\n", n);
+    for (size_t i = 0; i < n; i++) {
+        int f = -1;
+        float c[4] = {0};
+        unbox(flags, o[i], &f, 4);
+        unbox(bg, o[i], c, 16);
+        path_of(o[i], path, sizeof path);
+        out("C clear=%d ", f);
+        color_out(c);
+        out(" | %s\n", path);
+    }
+    o = find_all(ren, 0, &n);
+    out("\n# renderers: %zu\n", n);
+    for (size_t i = 0; i < n && i < 1500; i++) {
+        Obj *m = inv(shared, o[i], NULL);
+        path_of(o[i], path, sizeof path);
+        out("R %s mat=%s shader=%s", il2cpp_class_get_name(il2cpp_object_get_class(o[i])), m ? name_of(m, nm, sizeof nm) : "-",
+            m ? name_of(inv(shader, m, NULL), sh, sizeof sh) : "-");
+        if (srk && is_sub(il2cpp_object_get_class(o[i]), srk)) {
+            float c[4] = {0};
+            unbox(scol, o[i], c, 16);
+            Obj *sp = inv(ssp, o[i], NULL);
+            out(" sprite=%s ", sp ? name_of(sp, nm, sizeof nm) : "-");
+            color_out(c);
+        }
+        out(" | %s\n", path);
+        if (m && (contains(name_of(m, nm, sizeof nm), "PackOpen") || contains(path, "BlackBack"))) dump_material(m);
+    }
+}
+
+// Dump by itself when an object with this name shows up (screens that are hard to stop on): four
+// numbered files, about 1.5 s apart.
+#define WATCH_DUMPS 4
+static char g_watch[96];
+static int g_watch_left, g_watch_next;
+
+// Every property of a mesh material: "M name type value".
+static void dump_material(Obj *m) {
+    Cls *mat = il2cpp_object_get_class(m), *shk = il2cpp_find_class("UnityEngine", "Shader");
+    Obj *sh = inv(meth(mat, "get_shader", 0), m, NULL);
+    Mth *pname = meth(shk, "GetPropertyName", 1), *ptype = meth(shk, "GetPropertyType", 1);
+    Mth *gc = meth_sig(mat, "GetColor", 1, 0, "System.String"), *gv = meth_sig(mat, "GetVector", 1, 0, "System.String"),
+        *gf = meth_sig(mat, "GetFloat", 1, 0, "System.String");
+    int n = 0;
+    if (!sh || !unbox(meth(shk, "GetPropertyCount", 0), sh, &n, 4)) return;
+    for (int i = 0; i < n && i < 200; i++) {
+        void *pi[1] = {&i};
+        char nm[96];
+        Obj *name = inv(pname, sh, pi), *t = inv(ptype, sh, pi);
+        if (!name || !t) continue;
+        int type = *(int *)((char *)t + 0x10);
+        void *pn[1] = {name};
+        float v[4] = {0};
+        str_utf8(name, nm, sizeof nm);
+        Obj *b = inv(type == 0 ? gc : type == 1 ? gv : type < 4 ? gf : NULL, m, pn);
+        if (!b) continue;
+        for (int k = 0; k < (type < 2 ? 4 : 1); k++) v[k] = ((float *)((char *)b + 0x10))[k];
+        out("  M %s %s %.3f", nm, type == 0 ? "color" : type == 1 ? "vector" : "float", (double)v[0]);
+        if (type < 2) out(" %.3f %.3f %.3f", (double)v[1], (double)v[2], (double)v[3]);
+        out("\n");
     }
 }
 
@@ -750,10 +1173,200 @@ static void run_dump(void) {
     }
     dump_palettes();
     dump_graphics();
+    dump_scene();
     flush();
     close(g_fd);
     g_fd = -1;
     PS_LOGI("theme: UI dump written to %s (dark %s, %d graphics recolored)", g_dump_path, g_dark_on ? "on" : "off", g_tinted);
+}
+
+static void watch_tick(int frame) {
+    if (!g_watch_left || frame < g_watch_next) return;
+    g_watch_next = frame + 30;
+    if (g_watch_left == WATCH_DUMPS) {
+        Cls *goc = il2cpp_find_class("UnityEngine", "GameObject");
+        void *p[1] = {il2cpp_string_new(g_watch)};
+        if (!inv(meth(goc, "Find", 1), NULL, p)) return;
+        PS_LOGI("theme: %s appeared", g_watch);
+    }
+    size_t n = 0;
+    while (g_dump_path[n]) n++;
+    if (n) g_dump_path[n - 1] = (char)('0' + (WATCH_DUMPS - g_watch_left));  // the path ends in a digit
+    g_watch_left--;
+    g_watch_next = frame + 90;
+    run_dump();
+}
+
+// Shows or hides every object with this name, to look at states that are rarely on screen.
+static char g_show_name[96];
+static int g_show_req;  // 1 = show, 2 = hide
+
+static void run_show(void) {
+    Cls *tr = il2cpp_find_class("UnityEngine", "RectTransform"), *goc = il2cpp_find_class("UnityEngine", "GameObject");
+    Mth *set = goc ? meth(goc, "SetActive", 1) : NULL;
+    size_t n = 0;
+    Obj **o = tr ? find_all(tr, 1, &n) : NULL;
+    int on = g_show_req == 1, hits = 0;
+    char nm[96];
+    void *p[1] = {&on};
+    for (size_t i = 0; i < n; i++)
+        if (str_eq(name_of(o[i], nm, sizeof nm), g_show_name)) inv(set, inv(U.get_go, o[i], NULL), p), hits++;
+    PS_LOGI("theme: %s %s (%d objects)", on ? "showed" : "hid", g_show_name, hits);
+    g_show_req = 0;
+}
+
+// Live tweaks of 3D materials: "object|property|r,g,b,a" (or one float) through a property block set every
+// frame; "object|enabled|0" switches the renderer.
+static char g_mat_req[256];
+static int g_mat_pending;
+static struct { Obj *ren, *mpb; } g_tweaks[8];
+static int g_ntweaks;
+
+static float parse_float(const char **s) {
+    float v = 0, scale = 1, sign = 1;
+    if (**s == '-') sign = -1, (*s)++;
+    while (**s >= '0' && **s <= '9') v = v * 10 + (float)(*(*s)++ - '0');
+    if (**s == '.')
+        for ((*s)++; **s >= '0' && **s <= '9';) v += (float)(*(*s)++ - '0') * (scale /= 10);
+    return v * sign;
+}
+
+static void run_mat(void) {
+    char obj[96] = {0}, prop[96] = {0};
+    const char *s = g_mat_req;
+    for (int i = 0; *s && *s != '|' && i < 95;) obj[i++] = *s++;
+    if (*s) s++;
+    for (int i = 0; *s && *s != '|' && i < 95;) prop[i++] = *s++;
+    if (*s) s++;
+    float v[4] = {0};
+    int nv = 0;
+    while (*s && nv < 4) {
+        v[nv++] = parse_float(&s);
+        while (*s && *s != ',') s++;
+        if (*s) s++;
+    }
+    g_mat_pending = 0;
+    Cls *ren = il2cpp_find_class("UnityEngine", "MeshRenderer"), *mk = il2cpp_find_class("UnityEngine", "MaterialPropertyBlock");
+    size_t n;
+    Obj **o = find_all(ren, 1, &n);
+    char nm[96];
+    for (size_t i = 0; i < n; i++) {
+        if (!str_eq(name_of(o[i], nm, sizeof nm), obj)) continue;
+        if (str_eq(prop, "enabled")) {
+            int on = v[0] > 0;
+            void *p[1] = {&on};
+            inv(meth(ren, "set_enabled", 1), o[i], p);
+            continue;
+        }
+        int t = 0;
+        while (t < g_ntweaks && g_tweaks[t].ren != o[i]) t++;
+        if (t == g_ntweaks) {
+            if (t == 8) t = g_ntweaks = 0;
+            g_tweaks[t].ren = o[i];
+            g_tweaks[t].mpb = il2cpp_object_new(mk);
+            il2cpp_gchandle_new(g_tweaks[t].mpb, 0);
+            il2cpp_gchandle_new(o[i], 0);
+            inv(meth(mk, ".ctor", 0), g_tweaks[t].mpb, NULL);
+            g_ntweaks++;
+        }
+        void *p[2] = {il2cpp_string_new(prop), v};
+        inv(meth_sig(mk, nv > 1 ? "SetColor" : "SetFloat", 2, 0, "System.String"), g_tweaks[t].mpb, p);
+        PS_LOGI("theme: %s.%s set", obj, prop);
+    }
+}
+
+static void tick_mat(void) {
+    if (g_mat_pending) run_mat();
+    static Mth *set;
+    if (g_ntweaks && !set) set = meth(il2cpp_find_class("UnityEngine", "Renderer"), "SetPropertyBlock", 1);
+    for (int i = 0; i < g_ntweaks; i++) {
+        void *p[1] = {g_tweaks[i].mpb};
+        if (rd(g_tweaks[i].ren, U.cached_ptr)) inv(set, g_tweaks[i].ren, p);
+    }
+}
+
+// ---- 3D backdrops ----
+
+// Pack opening is a 3D scene: a gradient mesh behind the packs and a tinted vignette in front of the
+// camera. Both get dark colors through a property block, which leaves the shared material alone. The
+// scene's timelines write blocks of their own, so ours is set again every frame.
+static const struct { const char *material; struct { const char *name; float v[4]; } props[4]; } BACKDROPS[] = {
+    {"PackOpen_Background", {{"_TopColor", {.075f, .088f, .115f, 1}}, {"_TopEmissive", {.10f, .12f, .16f, .035f}},
+                             {"_BottomColor", {.130f, .155f, .205f, 1}}, {"_BottomEmissive", {.17f, .21f, .29f, .6f}}}},
+    {"PackOpen_3DVignette", {{"_Color", {.03f, .036f, .05f, 1}}}},
+};
+#define NBACKDROPS (int)(sizeof BACKDROPS / sizeof BACKDROPS[0])
+static Obj *g_blocks[NBACKDROPS];
+static struct { Obj *ren; void *handle; int kind; } g_backs[8];
+static int g_nbacks, g_cameras = -1, g_scan_in;
+
+static void backdrop_scan(void) {
+    static Cls *ren;
+    static Mth *shared;
+    if (!ren) {
+        Cls *k = il2cpp_find_class("UnityEngine", "MeshRenderer"), *mk = il2cpp_find_class("UnityEngine", "MaterialPropertyBlock");
+        Mth *set = mk ? meth_sig(mk, "SetColor", 2, 0, "System.String") : NULL;
+        if (!k || !set) return;
+        for (int b = 0; b < NBACKDROPS; b++) {
+            Obj *mpb = il2cpp_object_new(mk);
+            il2cpp_gchandle_new(mpb, 0);  // kept for the life of the process
+            inv(meth(mk, ".ctor", 0), mpb, NULL);
+            for (int i = 0; i < 4 && BACKDROPS[b].props[i].name; i++) {
+                float v[4];
+                for (int c = 0; c < 4; c++) v[c] = BACKDROPS[b].props[i].v[c];
+                void *p[2] = {il2cpp_string_new(BACKDROPS[b].props[i].name), v};
+                inv(set, mpb, p);
+            }
+            g_blocks[b] = mpb;
+        }
+        shared = meth(k, "get_sharedMaterial", 0);
+        ren = k;
+    }
+    size_t n;
+    Obj **o = find_all(ren, 1, &n);
+    char nm[96];
+    for (size_t i = 0; i < n && g_nbacks < 8; i++) {
+        int known = 0;
+        for (int j = 0; j < g_nbacks; j++) known |= g_backs[j].ren == o[i];
+        Obj *m = known ? NULL : inv(shared, o[i], NULL);
+        if (!m) continue;
+        name_of(m, nm, sizeof nm);
+        for (int b = 0; b < NBACKDROPS; b++) {
+            if (!str_eq(nm, BACKDROPS[b].material)) continue;
+            g_backs[g_nbacks].ren = o[i];
+            g_backs[g_nbacks].handle = il2cpp_gchandle_new(o[i], 0);
+            g_backs[g_nbacks++].kind = b;
+            break;
+        }
+    }
+}
+
+static void tick_backdrops(int on) {
+    static Mth *count, *set;
+    if (!set) {
+        Cls *cam = il2cpp_find_class("UnityEngine", "Camera"), *ren = il2cpp_find_class("UnityEngine", "Renderer");
+        if (!cam || !ren || !(count = meth(cam, "get_allCamerasCount", 0)) || !(set = meth(ren, "SetPropertyBlock", 1))) return;
+    }
+    if (on) {
+        // The scene brings its own camera; looking through all renderers is only worth it then.
+        int n = 0;
+        unbox(count, NULL, &n, 4);
+        if (n != g_cameras || --g_scan_in <= 0) {
+            g_scan_in = n != g_cameras ? 5 : 120;
+            g_cameras = n;
+            backdrop_scan();
+        }
+    }
+    for (int i = 0; i < g_nbacks; i++) {
+        void *p[1] = {on ? g_blocks[g_backs[i].kind] : NULL};
+        int alive = rd(g_backs[i].ren, U.cached_ptr) != NULL;
+        if (alive) inv(set, g_backs[i].ren, p);
+        if (!alive || !on) {
+            il2cpp_gchandle_free(g_backs[i].handle);
+            g_backs[i--] = g_backs[--g_nbacks];
+        }
+    }
+    if (!on) g_cameras = -1;
 }
 
 // ---- main-thread tick ----
@@ -786,7 +1399,11 @@ HIDDEN void theme_tick(void) {
             g_dump_req = 0;
             run_dump();
         }
+        watch_tick(frame);
+        if (g_show_req) run_show();
         int want = g_dark_want;
+        if (want || g_dark_on) tick_backdrops(want);
+        tick_mat();
         if (want) {
             void *dict = palette_dict();
             if (dict && rd32(dict, U.dict_count) > 0 &&
@@ -796,6 +1413,7 @@ HIDDEN void theme_tick(void) {
                 palette_darken(dict);
                 palette_resync(dict);
             }
+            g_sprite_budget = 6;
             g_tinted += for_each_graphic(darken_graphic);
             if (!g_dark_on) PS_LOGI("theme: dark on");
             g_dark_on = 1;
@@ -813,7 +1431,7 @@ HIDDEN void theme_tick(void) {
     } else {
         g_dump_req = 0;
     }
-    if (!g_dark_on) {  // idle: stop ticking, unless Java asked for something meanwhile
+    if (!g_dark_on && !g_watch_left) {  // idle: stop ticking, unless Java asked for something meanwhile
         __atomic_store_n(&g_theme_active, 0, __ATOMIC_SEQ_CST);
         if (__atomic_load_n(&g_dark_want, __ATOMIC_SEQ_CST) || __atomic_load_n(&g_dump_req, __ATOMIC_SEQ_CST))
             __atomic_store_n(&g_theme_active, 1, __ATOMIC_SEQ_CST);
@@ -836,4 +1454,39 @@ EXPORT void JNICALL Java_com_trydent_pocketspeed_Native_dumpUi(JNIEnv *env, jcla
     (*env)->ReleaseStringUTFChars(env, jpath, p);
     __atomic_store_n(&g_dump_req, 1, __ATOMIC_SEQ_CST);
     __atomic_store_n(&g_theme_active, 1, __ATOMIC_SEQ_CST);
+}
+
+EXPORT void JNICALL Java_com_trydent_pocketspeed_Native_watchUi(JNIEnv *env, jclass cls, jstring jname, jstring jpath) {
+    (void)cls;
+    g_watch_left = 0;
+    const char *n = (*env)->GetStringUTFChars(env, jname, NULL), *p = (*env)->GetStringUTFChars(env, jpath, NULL);
+    size_t i = 0;
+    for (; n[i] && i < sizeof g_watch - 1; i++) g_watch[i] = n[i];
+    g_watch[i] = 0;
+    for (i = 0; p[i] && i < sizeof g_dump_path - 1; i++) g_dump_path[i] = p[i];
+    g_dump_path[i] = 0;
+    (*env)->ReleaseStringUTFChars(env, jname, n);
+    (*env)->ReleaseStringUTFChars(env, jpath, p);
+    __atomic_store_n(&g_watch_left, WATCH_DUMPS, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&g_theme_active, 1, __ATOMIC_SEQ_CST);
+}
+
+EXPORT void JNICALL Java_com_trydent_pocketspeed_Native_showUi(JNIEnv *env, jclass cls, jstring jname, jboolean on) {
+    (void)cls;
+    const char *n = (*env)->GetStringUTFChars(env, jname, NULL);
+    size_t i = 0;
+    for (; n[i] && i < sizeof g_show_name - 1; i++) g_show_name[i] = n[i];
+    g_show_name[i] = 0;
+    (*env)->ReleaseStringUTFChars(env, jname, n);
+    __atomic_store_n(&g_show_req, on ? 1 : 2, __ATOMIC_SEQ_CST);
+}
+
+EXPORT void JNICALL Java_com_trydent_pocketspeed_Native_tweakMaterial(JNIEnv *env, jclass cls, jstring jreq) {
+    (void)cls;
+    const char *n = (*env)->GetStringUTFChars(env, jreq, NULL);
+    size_t i = 0;
+    for (; n[i] && i < sizeof g_mat_req - 1; i++) g_mat_req[i] = n[i];
+    g_mat_req[i] = 0;
+    (*env)->ReleaseStringUTFChars(env, jreq, n);
+    __atomic_store_n(&g_mat_pending, 1, __ATOMIC_SEQ_CST);
 }

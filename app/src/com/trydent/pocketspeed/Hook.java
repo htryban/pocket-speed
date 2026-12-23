@@ -11,6 +11,7 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.util.Log;
 import android.view.MotionEvent;
+import android.webkit.WebView;
 
 import java.io.File;
 import java.lang.reflect.Method;
@@ -47,6 +48,7 @@ public class Hook extends XposedModule {
     private int lastFrames;
     private long lastFrameChange;
     private SpeedButton button;
+    private Activity activity;
     private BroadcastReceiver receiver;
 
     @Override
@@ -117,10 +119,35 @@ public class Hook extends XposedModule {
             if (self != null && act.isInstance(self)) onGameTouch((MotionEvent) chain.getArg(0));
             return chain.proceed();
         });
+        // News and other text pages are web pages: let the WebView darken them.
+        for (Method m : WebView.class.getDeclaredMethods()) {
+            if (!m.getName().equals("loadUrl") && !m.getName().equals("loadDataWithBaseURL")) continue;
+            hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
+                darkenWeb((WebView) chain.getThisObject());
+                return chain.proceed();
+            });
+        }
         hook(onDestroy).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
             detach((Activity) chain.getThisObject());
             return chain.proceed();
         });
+    }
+
+    private boolean webDarkened;
+
+    /**
+     * Android darkens a page only when the theme around it is dark (the game's is a light one), and a
+     * WebView looks at the theme when it is created, so this runs ahead of that.
+     */
+    private void applyWebTheme(Context c) {
+        if (dark == webDarkened) return;
+        webDarkened = dark;
+        c.getTheme().applyStyle(dark ? android.R.style.Theme_Material_NoActionBar
+                : android.R.style.Theme_Material_Light_NoActionBar, true);
+    }
+
+    private void darkenWeb(WebView w) {
+        w.getSettings().setAlgorithmicDarkeningAllowed(dark);
     }
 
     private void loadPrefs(Context c) {
@@ -165,6 +192,7 @@ public class Hook extends XposedModule {
     private void setDark(boolean on) {
         dark = on;
         prefs.edit().putBoolean("dark", on).apply();
+        if (activity != null) applyWebTheme(activity);
         applySpeed();
     }
 
@@ -201,6 +229,9 @@ public class Hook extends XposedModule {
     }
 
     private void attach(Activity a) {
+        activity = a;
+        webDarkened = false;
+        applyWebTheme(a);
         if (button != null) button.remove();
         button = new SpeedButton(a, prefs, new SpeedButton.Listener() {
             @Override public void onToggle() { setState(!enabled, speed); }
@@ -226,6 +257,10 @@ public class Hook extends XposedModule {
                     if (i.hasExtra("dark")) setDark(i.getBooleanExtra("dark", true));
                     if (i.getBooleanExtra("uidump", false))
                         Native.dumpUi(new File(ctx.getFilesDir(), "ui-dump.txt").getPath());
+                    if (i.hasExtra("uishow")) Native.showUi(i.getStringExtra("uishow"), i.getBooleanExtra("on", true));
+                    if (i.hasExtra("matset")) Native.tweakMaterial(i.getStringExtra("matset"));
+                    if (i.hasExtra("uiwatch"))
+                        Native.watchUi(i.getStringExtra("uiwatch"), new File(ctx.getFilesDir(), "ui-watch-0").getPath());
                     if (i.getBooleanExtra("il2cpp", false)) {
                         String out = new File(ctx.getFilesDir(), "il2cpp-dump.cs").getPath();
                         new Thread(() -> Native.dumpIl2cpp(out), "PocketSpeed-dump").start();
@@ -238,6 +273,7 @@ public class Hook extends XposedModule {
     }
 
     private void detach(Activity a) {
+        if (activity == a) activity = null;
         if (button != null && button.belongsTo(a)) {
             button.remove();
             button = null;

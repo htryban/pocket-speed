@@ -49,6 +49,10 @@ typedef void Dom, Asm, Img, Cls, Fld, Mth, Typ, Thr, Obj;
     X(void, il2cpp_runtime_class_init, (Cls *)) \
     X(Typ *, il2cpp_class_get_type, (Cls *)) \
     X(Obj *, il2cpp_type_get_object, (Typ *)) \
+    X(Obj *, il2cpp_object_new, (Cls *)) \
+    X(Obj *, il2cpp_string_new, (const char *)) \
+    X(void *, il2cpp_gchandle_new, (Obj *, int)) \
+    X(void, il2cpp_gchandle_free, (void *)) \
     X(void, il2cpp_free, (void *))
 
 #define IL2CPP_DECLARE(ret, name, args) extern ret (*name) args;

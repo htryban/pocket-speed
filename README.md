@@ -57,13 +57,21 @@ thread, once per frame:
   multiplies light Images by a dark tint when they are plain rectangles or panel/background shapes
   (by sprite or object name: `base`, `bg`, `neumorphism`, ...). Only light colors are touched and
   the result is dark, so running it every frame is harmless and catches new screens and recolors.
+- **Gradients.** Images with an `MtUIGradientEffect` multiply its colors into theirs. Gradients the palette already
+  darkened are not tinted again, pale ones are darkened in their own hue, and strong ones (buttons that are
+  ready to press) keep their color.
+- **Icons.** Icons with baked-in dark glyphs or white outlines get a recolored copy, shown through
+  `Image.overrideSprite`.
 - **Text.** Dark gray Text/TextMeshPro outside the palette becomes light gray.
+- **Pack opening.** That scene is 3D. Its backdrop and vignette materials get dark colors through a
+  `MaterialPropertyBlock`.
+- **News and Tips.** These are web pages, darkened by Android's own WebView (algorithmic darkening).
 - **Left alone.** Canvases that draw cards and packs into textures (`UIRenderStudio`), illustration
   sprites (`*_image` atlases), and images with effect materials, apart from the holo shine laid
   over panels.
 
-Turning it off puts the original colors back. The 3D battle field isn't UI and stays as it is;
-screens not checked yet may still show some light panels.
+Turning it off puts the original colors back. The 3D battle field stays as it is; screens not
+checked yet may still show some light panels.
 
 ## Use
 

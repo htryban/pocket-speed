@@ -22,6 +22,15 @@ final class Native {
     /** Research: writes the UI color palettes and live UI graphics to {@code path} on Unity's next frame. */
     static native void dumpUi(String path);
 
+    /** Dumps the UI to numbered files once an object with this name appears (research). */
+    static native void watchUi(String name, String path);
+
+    /** Overrides a 3D material property: "object|property|r,g,b,a" (research). */
+    static native void tweakMaterial(String request);
+
+    /** Shows or hides every UI object with this name while dark mode is on (research). */
+    static native void showUi(String name, boolean on);
+
     /** Battle reveal on/off (solo battles against the CPU only). */
     static native void setReveal(boolean on);
 
